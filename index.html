@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plane Radar</title>
+<style>
+:root{--bg:#050b10;--panel:#0c1720;--line:#1c3442;--text:#e3f4ee;--dim:#7e9ea6;--green:#48f5a4;--amber:#ffc247;--red:#ff4d5e}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 50% -10%,#0f2833,var(--bg) 60%) fixed;color:var(--text);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1040px;margin:auto;padding:20px 16px 48px}
+h1{margin:0;font-size:26px;letter-spacing:.18em;text-transform:uppercase}
+h1 b{color:var(--green)}
+h2{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin:0 0 10px}
+p.sub{margin:4px 0 16px;color:var(--dim)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button{font:600 15px system-ui,sans-serif;border:1px solid var(--line);background:var(--panel);color:var(--text);padding:12px 18px;border-radius:10px;cursor:pointer}
+button:hover{border-color:var(--green)}
+button.go{background:var(--green);color:#03130b;border-color:var(--green)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.chips{margin:14px 0}
+.chip{font-size:12px;border:1px solid var(--line);border-radius:99px;padding:4px 11px;color:var(--dim)}
+.chip.ok{color:var(--green);border-color:#1f6e4d}.chip.bad{color:var(--amber);border-color:#75591f}
+#banner{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:18px 20px;margin-bottom:16px;min-height:92px}
+#banner strong{display:block;font-size:clamp(20px,4vw,30px)}
+#banner span{color:var(--dim)}
+#banner.warn{border-color:var(--amber);background:#2a2008}
+#banner.hot{border-color:var(--red);animation:flash .5s steps(2) infinite}
+#banner.warn span,#banner.hot span{color:var(--text)}
+@keyframes flash{0%{background:#4a0d16}100%{background:#a3182b}}
+@media (prefers-reduced-motion:reduce){#banner.hot{animation:none;background:#7a1221}}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
+#radar{width:100%;aspect-ratio:1;display:block}
+.plane{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding:9px 0}
+.plane:first-child{border-top:0}
+.plane small{display:block;color:var(--dim)}
+.plane .r{text-align:right;white-space:nowrap}
+.plane.in b{color:var(--amber)}
+#list{max-height:360px;overflow:auto}
+label{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0}
+select,input[type=text]{background:#071017;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit}
+input[type=checkbox]{width:19px;height:19px;accent-color:var(--green)}
+input[type=text]{width:100%;min-width:0;flex:1}
+.note{font-size:13px;color:var(--dim)}
+a{color:var(--green)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Plane <b>Radar</b></h1>
+  <p class="sub">Warns you when an aircraft is heading your way.</p>
+  <div class="row">
+    <button class="go" id="start">Start watching</button>
+    <button id="pip">Float mini radar</button>
+    <button id="test">Test alert</button>
+    <button id="mute">Mute</button>
+  </div>
+  <div class="row chips">
+    <span class="chip" id="cLoc">Location: off</span>
+    <span class="chip" id="cData">Plane data: off</span>
+    <span class="chip" id="cSound">Sound: off</span>
+    <span class="chip" id="cNote">Notifications: off</span>
+    <span class="chip" id="cPip">Mini radar: closed</span>
+  </div>
+  <div id="banner" role="alert"><strong>Standing by</strong><span>Press Start watching and allow location.</span></div>
+  <div class="grid">
+    <div>
+      <div class="panel"><canvas id="radar" aria-label="Radar of nearby aircraft"></canvas></div>
+    </div>
+    <div>
+      <div class="panel"><h2>Nearby aircraft</h2><div id="list" class="note">Nothing yet.</div></div>
+      <div class="panel">
+        <h2>Alert me when</h2>
+        <label>A plane will pass within
+          <select id="sRadius"><option value="2">2 km</option><option value="5" selected>5 km</option><option value="10">10 km</option><option value="20">20 km</option></select></label>
+        <label>Warn me this far ahead
+          <select id="sAhead"><option value="1">1 min</option><option value="3" selected>3 min</option><option value="5">5 min</option></select></label>
+        <label>Only planes below
+          <select id="sAlt"><option value="999999" selected>Any height</option><option value="20000">20,000 ft</option><option value="10000">10,000 ft</option><option value="4000">4,000 ft</option></select></label>
+        <label>Siren <input type="checkbox" id="sSiren" checked></label>
+        <label>Spoken warning <input type="checkbox" id="sVoice" checked></label>
+      </div>
+      <div class="panel">
+        <h2>Location not working?</h2>
+        <div class="row"><input type="text" id="manual" placeholder="latitude, longitude" aria-label="latitude, longitude"><button id="setLoc">Use this</button></div>
+        <p class="note">Your approximate position (about 1 km) is sent to the flight data service to find planes near you.</p>
+        <p class="note">Data: <a href="https://avioadsb.org/" target="_blank" rel="noopener">AvioADSB</a>, or adsb.fi / adsb.lol through the helper. Free community feeds; not every aircraft appears.</p>
+      </div>
+    </div>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const KM_NM = 1.852, RAD = Math.PI / 180;
+const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const S = {pos:null, planes:[], fetchedAt:0, watching:false, muted:false, helper:false, next:0, busy:false,
+  alerted:new Map(), test:null, audio:null, pipWin:null, pipCanvas:null, video:null, vCanvas:null, hot:null, lastList:0};
+
+function chip(id, text, state){ const e=$(id); e.textContent=text; e.className="chip "+(state||""); }
+const settings = () => ({radius:+$("sRadius").value, ahead:+$("sAhead").value*60, alt:+$("sAlt").value});
+for (const id of ["sRadius","sAhead","sAlt","sSiren","sVoice"]) {
+  const e=$(id), k="planeRadar."+id, box=e.type==="checkbox";
+  try{ const v=localStorage.getItem(k); if(v!==null) box ? e.checked=v==="true" : e.value=v; }catch{}
+  e.addEventListener("change",()=>{ try{localStorage.setItem(k, box?e.checked:e.value)}catch{} });
+}
+
+/* ---------- sound ---------- */
+function unlockAudio(){
+  try{
+    if(!S.audio){
+      S.audio = new (window.AudioContext||window.webkitAudioContext)();
+      // A near-silent tone helps stop the browser putting this tab to sleep.
+      const o=S.audio.createOscillator(), g=S.audio.createGain();
+      o.frequency.value=40; g.gain.value=0.0015; o.connect(g).connect(S.audio.destination); o.start();
+    }
+    S.audio.resume();
+    if(window.speechSynthesis) speechSynthesis.resume();
+    chip("cSound", S.muted?"Sound: muted":"Sound: on", S.muted?"bad":"ok");
+  }catch{ chip("cSound","Sound: unavailable","bad"); }
+}
+function siren(urgent){
+  if(S.muted || !$("sSiren").checked || !S.audio) return;
+  S.audio.resume();
+  const n = urgent?6:3, t0=S.audio.currentTime+0.02;
+  for(let i=0;i<n;i++){
+    const o=S.audio.createOscillator(), g=S.audio.createGain(), t=t0+i*0.28;
+    o.type="square";
+    o.frequency.setValueAtTime(urgent?880:620,t);
+    o.frequency.linearRampToValueAtTime(urgent?1500:940,t+0.2);
+    g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.28,t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+0.24);
+    o.connect(g).connect(S.audio.destination); o.start(t); o.stop(t+0.26);
+  }
+}
+function say(text){
+  if(S.muted || !$("sVoice").checked || !window.speechSynthesis) return;
+  setTimeout(()=>{ speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); }, 1000);
+}
+
+/* ---------- location ---------- */
+function setPos(lat, lon, source){
+  const moved = !S.pos || S.pos.fake || Math.hypot(lat-S.pos.lat, lon-S.pos.lon) > 0.05;
+  S.pos={lat,lon}; chip("cLoc","Location: "+source,"ok");
+  if(moved){ S.planes=[]; S.fetchedAt=0; S.next=Math.min(S.next, Date.now()+500); }
+}
+function watchLocation(){
+  if(!navigator.geolocation){ chip("cLoc","Location: unsupported, type it below","bad"); return; }
+  chip("cLoc","Location: asking…");
+  navigator.geolocation.watchPosition(
+    p=>{ if(!S.manual) setPos(p.coords.latitude,p.coords.longitude,"tracking"); },
+    e=>{ if(!S.manual) chip("cLoc", e.code===1?"Location: blocked, type it below":"Location: not found, type it below","bad"); },
+    {enableHighAccuracy:true, maximumAge:10000, timeout:30000});
+}
+$("setLoc").onclick=()=>{
+  const m=$("manual").value.split(",").map(s=>s.trim()===""?NaN:Number(s));
+  if(m.length!==2 || !m.every(Number.isFinite) || Math.abs(m[0])>90 || Math.abs(m[1])>180){ chip("cLoc","Location: use the form -33.87, 151.21","bad"); return; }
+  S.manual=true; S.watching=true; setPos(m[0],m[1],"typed in"); startClock();
+};
+
+/* ---------- flight data ---------- */
+async function fetchPlanes(){
+  if(S.busy || !S.pos || S.pos.fake) return;
+  S.busy=true;
+  const lat=S.pos.lat.toFixed(2), lon=S.pos.lon.toFixed(2), nm=40;
+  const url = S.helper ? `/api/planes?lat=${lat}&lon=${lon}&radius=${nm}` : `https://avioadsb.org/v1/point/${lat}/${lon}/${nm}`;
+  let wait = S.helper?4000:30000;
+  try{
+    const r=await fetch(url,{signal:AbortSignal.timeout(9000)});
+    if(r.status===429){
+      const secs=Math.max(Number(r.headers.get("retry-after"))||60,15); wait=secs*1000;
+      chip("cData","Plane data: free limit reached, retry in "+(secs>90?Math.ceil(secs/60)+" min":secs+" s"),"bad");
+    } else {
+      if(!r.ok) throw new Error(r.status);
+      const j=await r.json(), now=Date.now();
+      S.planes=(j.ac||j.aircraft||[]).filter(a=>a.alt_baro!=="ground" && [a.lat,a.lon,a.gs,a.track].every(Number.isFinite))
+        .map(a=>({id:String(a.hex), name:String(a.flight||a.r||a.hex).trim(), type:String(a.desc||a.t||"aircraft"),
+          alt:Number.isFinite(a.alt_baro)?a.alt_baro:(Number.isFinite(a.alt_geom)?a.alt_geom:null),
+          lat:a.lat, lon:a.lon, gs:a.gs, track:a.track, at:now-(Number(a.seen_pos)||0)*1000}));
+      S.fetchedAt=now;
+      const left=r.headers.get("x-ratelimit-remaining");
+      chip("cData",`Plane data: live, ${S.planes.length} in the air${left!==null?`, ${left} free checks left`:""}`,"ok");
+      // Without the helper the free feed is limited, so only check often when something is coming.
+      if(!S.helper && S.planes.some(p=>assess(p,now).incoming)) wait=12000;
+    }
+  }catch{ chip("cData","Plane data: can't reach the feed, retrying","bad"); }
+  S.next=Date.now()+wait; S.busy=false;
+}
+
+/* ---------- prediction ---------- */
+function assess(p, now){
+  const age=(now-p.at)/1000, c=settings();
+  const v=p.gs*KM_NM/3600, vx=v*Math.sin(p.track*RAD), vy=v*Math.cos(p.track*RAD);
+  let dLon=p.lon-S.pos.lon; dLon=((dLon+540)%360)-180;
+  const x=dLon*111.32*Math.cos(S.pos.lat*RAD)+vx*age, y=(p.lat-S.pos.lat)*110.57+vy*age;
+  const dist=Math.hypot(x,y), vv=vx*vx+vy*vy;
+  const t=vv?-(x*vx+y*vy)/vv:0;
+  const miss=Math.hypot(x+vx*Math.max(t,0), y+vy*Math.max(t,0));
+  const bearing=(Math.atan2(x,y)/RAD+360)%360;
+  const low=p.alt===null || p.alt<=c.alt;
+  const close = low && dist<=Math.min(1.5,c.radius);
+  const incoming = low && age<90 && p.gs>40 && (close || (t>0 && t<=c.ahead && miss<=c.radius));
+  const elev=p.alt===null?null:Math.atan2(Math.max(p.alt,0)*0.0003048, dist)/RAD;
+  return {p,x,y,vx,vy,dist,t,miss,bearing,incoming,close,elev,age};
+}
+const COMPASS=["north","north east","east","south east","south","south west","west","north west"];
+const dir=b=>COMPASS[Math.round(b/45)%8];
+const clock=s=>s<60?Math.max(0,Math.round(s))+" sec":Math.floor(s/60)+" min "+Math.round(s%60)+" sec";
+const height=a=>a===null?"height unknown":Math.round(a/10)*10+" ft";
+const lookUp=e=>e===null?"":e>60?", almost straight up":e>25?", high in the sky":", low on the horizon";
+
+function raise(a, urgent){
+  const label=(a.p.test?"TEST: ":"")+(urgent?"Plane almost here":"Plane heading your way");
+  const body=`${a.p.name}, look ${dir(a.bearing)}. ${urgent?"":"Closest in "+clock(a.t)+". "}${height(a.p.alt)}.`;
+  siren(urgent);
+  say(urgent?`Look up now. Plane to the ${dir(a.bearing)}.`:`Plane coming from the ${dir(a.bearing)}, in about ${clock(a.t)}.`);
+  if(window.Notification && Notification.permission==="granted"){
+    try{ new Notification(label,{body, tag:a.p.id, renotify:true, requireInteraction:urgent}); }catch{}
+  }
+  if(navigator.vibrate) try{navigator.vibrate(urgent?[300,100,300,100,600]:[250,120,250])}catch{}
+}
+
+function evaluate(){
+  const now=Date.now();
+  if(S.test && now-S.test.at>110000) S.test=null;
+  if(!S.pos) return [];
+  const all=S.planes.filter(p=>now-p.at<120000).concat(S.test?[S.test]:[]).map(p=>assess(p,now));
+  all.sort((a,b)=>(b.incoming-a.incoming)||(a.incoming?a.t-b.t:a.dist-b.dist));
+  for(const a of all){
+    if(!a.incoming) continue;
+    const stage=(a.close || a.t<=25)?2:1, seen=S.alerted.get(a.p.id);
+    if(!seen || stage>seen.stage){ raise(a, stage===2); S.alerted.set(a.p.id,{stage,at:now}); }
+    else seen.at=now;
+  }
+  for(const [id,v] of S.alerted) if(now-v.at>180000) S.alerted.delete(id);
+  S.hot=all.find(a=>a.incoming)||null;
+  return all;
+}
+
+/* ---------- drawing ---------- */
+function drawRadar(g, cx, cy, R, all, now){
+  const range=Math.max(settings().radius*3,20), k=R/range;
+  g.save(); g.beginPath(); g.arc(cx,cy,R,0,7); g.fillStyle="#06131a"; g.fill(); g.clip();
+  const sweep=(now/4000%1)*Math.PI*2;
+  for(let i=0;i<24;i++){ g.beginPath(); g.moveTo(cx,cy); g.arc(cx,cy,R,sweep-(i+1)*0.035,sweep-i*0.035); g.fillStyle=`rgba(72,245,164,${0.16*(1-i/24)})`; g.fill(); }
+  g.strokeStyle="#1c3f45"; g.lineWidth=1;
+  for(const f of [1/3,2/3,1]){ g.beginPath(); g.arc(cx,cy,R*f-0.5,0,7); g.stroke(); }
+  g.beginPath(); g.moveTo(cx-R,cy); g.lineTo(cx+R,cy); g.moveTo(cx,cy-R); g.lineTo(cx,cy+R); g.stroke();
+  g.setLineDash([4,4]); g.strokeStyle="#ffc24788"; g.beginPath(); g.arc(cx,cy,settings().radius*k,0,7); g.stroke(); g.setLineDash([]);
+  const fs=Math.max(10,R/20);
+  g.font=`${fs}px system-ui,sans-serif`; g.textAlign="center"; g.textBaseline="middle"; g.fillStyle="#7e9ea6";
+  g.fillText("N",cx,cy-R+fs); g.fillText("S",cx,cy+R-fs); g.fillText("E",cx+R-fs,cy); g.fillText("W",cx-R+fs,cy);
+  g.fillText(Math.round(range)+" km",cx+R*0.5,cy+R*0.75);
+  for(const a of all){
+    if(a.dist>range) continue;
+    const px=cx+a.x*k, py=cy-a.y*k, col=a.incoming?"#ff4d5e":"#48f5a4";
+    if(a.incoming && a.t>0){ g.strokeStyle=col; g.setLineDash([3,4]); g.beginPath(); g.moveTo(px,py); g.lineTo(px+a.vx*a.t*k,py-a.vy*a.t*k); g.stroke(); g.setLineDash([]); }
+    g.save(); g.translate(px,py); g.rotate(a.p.track*RAD); const s=Math.max(7,R/28);
+    g.fillStyle=col; g.beginPath(); g.moveTo(0,-s); g.lineTo(s*0.65,s*0.8); g.lineTo(0,s*0.35); g.lineTo(-s*0.65,s*0.8); g.closePath(); g.fill(); g.restore();
+    g.fillStyle=col; g.fillText(a.p.name,px,py+fs*1.4);
+  }
+  g.fillStyle="#fff"; g.beginPath(); g.arc(cx,cy,4,0,7); g.fill();
+  g.restore();
+}
+function sizeCanvas(c){
+  const d=c.ownerDocument.defaultView?.devicePixelRatio||1, w=c.clientWidth, h=c.clientHeight;
+  if(c.width!==Math.round(w*d)||c.height!==Math.round(h*d)){ c.width=Math.round(w*d); c.height=Math.round(h*d); }
+  const g=c.getContext("2d"); g.setTransform(d,0,0,d,0,0); g.clearRect(0,0,w,h); return [g,w,h];
+}
+function drawMini(g,w,h,all,now){
+  const a=S.hot, flash=a && Math.floor(now/400)%2;
+  g.fillStyle=a?(flash?"#b3172c":"#4a0d16"):"#050b10"; g.fillRect(0,0,w,h);
+  const text=Math.max(64,h*0.24), R=Math.max(20,Math.min(w/2-8,(h-text)/2-6));
+  if(S.pos) drawRadar(g,w/2,R+8,R,all,now);
+  g.fillStyle="#fff"; g.textAlign="center"; g.textBaseline="middle";
+  const big=Math.max(13,Math.min(w/15,26));
+  g.font=`700 ${big}px system-ui,sans-serif`;
+  g.fillText(a?(a.p.test?"TEST: ":"")+"LOOK "+dir(a.bearing).toUpperCase():(S.pos?"Sky clear":"Waiting for location"),w/2,h-text*0.65,w-12);
+  g.font=`${big*0.7}px system-ui,sans-serif`;
+  g.fillText(a?`${a.p.name} · ${a.close?"here now":clock(a.t)} · ${height(a.p.alt)}`:"Watching for planes",w/2,h-text*0.28,w-12);
+}
+function row(a){
+  const d=document.createElement("div"); d.className="plane"+(a.incoming?" in":"");
+  const l=document.createElement("div"), r=document.createElement("div"); r.className="r";
+  const add=(p,tag,t)=>{const e=document.createElement(tag); e.textContent=t; p.appendChild(e)};
+  add(l,"b",a.p.name); add(l,"small",a.p.type);
+  add(r,"span",`${a.dist.toFixed(1)} km ${dir(a.bearing)}`);
+  add(r,"small",a.incoming?(a.close?"here now":"closest in "+clock(a.t)):height(a.p.alt));
+  d.append(l,r); return d;
+}
+function render(all){
+  const now=Date.now();
+  const [g,w,h]=sizeCanvas($("radar"));
+  if(S.pos) drawRadar(g,w/2,h/2,Math.min(w,h)/2-2,all,now);
+  if(S.pipWin && S.pipCanvas){ const [pg,pw,ph]=sizeCanvas(S.pipCanvas); drawMini(pg,pw,ph,all,now); }
+  if(S.vCanvas) drawMini(S.vCanvas.getContext("2d"),S.vCanvas.width,S.vCanvas.height,all,now);
+  if(now-S.lastList<900) return;
+  S.lastList=now;
+  const b=$("banner"), a=S.hot;
+  const set=(cls,title,sub)=>{ b.className=cls; if(b.firstElementChild.textContent!==title) b.firstElementChild.textContent=title; b.lastElementChild.textContent=sub; };
+  if(a) set((a.close||a.t<=25)?"hot":"warn", (a.p.test?"TEST: ":"")+(a.close?"Plane here now, look ":"Plane coming from the ")+dir(a.bearing),
+      `${a.p.name} (${a.p.type}) · ${a.dist.toFixed(1)} km away${a.close?"":" · closest in "+clock(a.t)+", passing "+a.miss.toFixed(1)+" km from you"} · ${height(a.p.alt)}${lookUp(a.elev)}`);
+  else if(S.watching) set("", S.fetchedAt?"Sky clear":"Searching…", S.fetchedAt?"No aircraft on a course to pass you.":"Waiting for your location and plane data.");
+  else set("","Standing by","Press Start watching and allow location.");
+  document.title=a?(Math.floor(now/1000)%2?"✈ INCOMING ✈":"Look "+dir(a.bearing)):"Plane Radar";
+  const list=$("list");
+  if(all.length) list.replaceChildren(...all.slice(0,15).map(row)); else list.textContent=S.fetchedAt?"No aircraft in range right now.":"Nothing yet.";
+}
+function tick(){
+  if(S.watching && Date.now()>=S.next) fetchPlanes();
+  render(evaluate());
+}
+let clockOn=false;
+function startClock(){
+  if(clockOn) return; clockOn=true;
+  // Timers inside a worker keep running much better when the tab is hidden.
+  try{
+    const w=new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),200)"],{type:"text/javascript"})));
+    w.onmessage=tick; w.onerror=()=>setInterval(tick,500);
+  }catch{ setInterval(tick,500); }
+}
+
+/* ---------- buttons ---------- */
+async function askNotifications(){
+  if(!window.Notification){ chip("cNote","Notifications: unsupported","bad"); return; }
+  let p=Notification.permission;
+  if(p==="default") try{ p=await Notification.requestPermission(); }catch{}
+  chip("cNote", p==="granted"?"Notifications: on":"Notifications: off", p==="granted"?"ok":"bad");
+}
+$("start").onclick=async()=>{
+  unlockAudio();
+  if(S.watching) return;
+  S.watching=true; $("start").textContent="Watching";
+  if(!S.manual) watchLocation();
+  startClock(); askNotifications();
+  try{ await navigator.wakeLock?.request("screen"); }catch{}
+};
+document.addEventListener("visibilitychange",async()=>{ if(!document.hidden && S.watching) try{ await navigator.wakeLock?.request("screen"); }catch{} });
+$("mute").onclick=()=>{ S.muted=!S.muted; $("mute").textContent=S.muted?"Unmute":"Mute"; if(S.muted) window.speechSynthesis?.cancel(); unlockAudio(); };
+$("test").onclick=()=>{
+  unlockAudio(); startClock();
+  if(!S.pos){ S.pos={lat:0,lon:0,fake:true}; }
+  const c=settings(), km=8;
+  S.test={id:"test"+Date.now(), name:"TEST123", type:"pretend aircraft", test:true, alt:3500,
+    lat:S.pos.lat, lon:S.pos.lon-km/(111.32*Math.cos(S.pos.lat*RAD)), gs:300, track:90, at:Date.now()};
+  if(c.alt<3500) S.test.alt=c.alt;
+  S.next=Math.max(S.next,Date.now()); tick();
+};
+$("pip").onclick=async()=>{
+  unlockAudio(); startClock();
+  try{
+    if(window.documentPictureInPicture){
+      if(S.pipWin){ S.pipWin.close(); return; }
+      const w=await documentPictureInPicture.requestWindow({width:320,height:400});
+      w.document.body.style.cssText="margin:0;background:#050b10;overflow:hidden";
+      const c=w.document.createElement("canvas"); c.style.cssText="display:block;width:100vw;height:100vh";
+      w.document.body.appendChild(c); S.pipWin=w; S.pipCanvas=c;
+      w.addEventListener("pagehide",()=>{ S.pipWin=S.pipCanvas=null; chip("cPip","Mini radar: closed"); });
+    } else {
+      if(!S.video){
+        S.vCanvas=document.createElement("canvas"); S.vCanvas.width=360; S.vCanvas.height=440;
+        render(evaluate());
+        const v=document.createElement("video"); v.muted=true; v.playsInline=true;
+        v.style.cssText="position:fixed;width:1px;height:1px;opacity:0;bottom:0";
+        v.srcObject=S.vCanvas.captureStream(5); document.body.appendChild(v); S.video=v;
+        v.addEventListener("leavepictureinpicture",()=>chip("cPip","Mini radar: closed"));
+        await v.play();
+        if(!document.pictureInPictureEnabled && !v.webkitSetPresentationMode) throw new Error("none");
+      }
+      render(evaluate()); await S.video.play();
+      if(S.video.requestPictureInPicture) await S.video.requestPictureInPicture(); else S.video.webkitSetPresentationMode("picture-in-picture");
+    }
+    chip("cPip","Mini radar: floating","ok"); render(evaluate());
+  }catch{ chip("cPip","Mini radar: not available, try Chrome on a computer (or press again)","bad"); }
+};
+
+if(local) fetch("/api/ping").then(r=>r.ok?r.text():"").then(t=>{ if(t==="plane-radar"){ S.helper=true; S.next=0; chip("cData","Plane data: helper ready","ok"); } }).catch(()=>{});
+render([]);
+</script>
+</body>
+</html>
