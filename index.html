@@ -64,6 +64,14 @@ a{color:var(--green)}
 #card dd{margin:0;text-align:right;overflow-wrap:anywhere}
 #card .top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
 #card button{padding:4px 11px}
+.finder{text-align:center}
+#aim{width:100%;max-width:380px;aspect-ratio:1;display:block;margin:0 auto}
+#fTurn{display:block;font-size:clamp(22px,5vw,30px);margin:8px 0 2px}
+#fUp{font-size:17px}
+#fSun{margin-top:10px;padding:9px 12px;border:2px solid var(--amber);border-radius:10px;color:var(--amber);font-weight:600}
+#fSun[hidden]{display:none}
+.finder .row{justify-content:center;margin-top:10px}
+.finder button{padding:8px 13px}
 </style>
 </head>
 <body>
@@ -87,6 +95,16 @@ a{color:var(--green)}
   <div id="banner" role="alert"><strong>Standing by</strong><span>Press Start watching and allow location.</span></div>
   <div class="grid">
     <div>
+      <div class="panel finder">
+        <h2>Where to look</h2>
+        <canvas id="aim" aria-label="Pointer to the plane"></canvas>
+        <div aria-live="off"><strong id="fTurn">No plane yet</strong><div id="fUp"></div></div>
+        <div id="fSun" hidden></div>
+        <p class="note" id="fWho"></p>
+        <div class="row"><button class="go" id="compass">Turn on compass</button></div>
+        <div class="row note"><button id="fixDown" aria-label="Turn compass 2 degrees anticlockwise">−</button><span id="fixText"></span><button id="fixUp" aria-label="Turn compass 2 degrees clockwise">+</button></div>
+        <p class="note" id="fHelp">On a phone: turn on the compass, hold the phone flat and turn until the arrow points straight up. Then raise it like a camera to find the height.</p>
+      </div>
       <div class="panel"><canvas id="radar" aria-label="Radar of nearby aircraft"></canvas>
         <div class="legend"><span class="v2">▲ Visible</span><span class="v1">▲ Might be visible</span><span class="v0">▲ Not visible</span></div>
         <p class="note">Ringed planes are heading your way. Visibility is an estimate from distance, height, size, daylight and cloud. It can't see buildings or trees around you.</p></div>
@@ -176,6 +194,126 @@ function say(text){
   if(S.muted || !$("sVoice").checked || !window.speechSynthesis) return;
   setTimeout(()=>{ speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); }, 1000);
 }
+
+/* ---------- compass and sun ---------- */
+const C={on:false, v:null, at:0, offset:null, fix:null};
+try{ const v=localStorage.getItem("planeRadar.compassFix"); if(v!==null && Number.isFinite(+v)) C.fix=+v; }catch{}
+const wrap=d=>((d%360)+540)%360-180;
+// Phone compasses point to magnetic north. Around Victoria that is about 12 degrees off true north.
+function compassFix(){
+  if(C.fix!==null) return C.fix;
+  const p=S.pos;
+  return p && !p.fake && p.lat<-34 && p.lat>-39.5 && p.lon>140.5 && p.lon<150.5 ? 12 : 0;
+}
+function onTilt(e){
+  if(e.alpha===null || e.beta===null || e.gamma===null) return;
+  let alpha=e.alpha;
+  if(Number.isFinite(e.webkitCompassHeading)){
+    // iPhone: line alpha up with the compass, only while the phone is fairly flat.
+    if(Math.abs(e.beta)<50 && Math.abs(e.gamma)<50) C.offset=wrap(360-e.webkitCompassHeading-e.alpha);
+    if(C.offset===null) return;
+    alpha+=C.offset;
+  } else if(!(e.absolute || e.type==="deviceorientationabsolute")) return;
+  const A=alpha*RAD, B=e.beta*RAD, G=e.gamma*RAD;
+  // East, north, up directions of the top edge and of the back of the phone.
+  const top=[-Math.cos(B)*Math.sin(A), Math.cos(A)*Math.cos(B), Math.sin(B)];
+  const back=[-(Math.cos(A)*Math.sin(G)+Math.sin(A)*Math.sin(B)*Math.cos(G)), -(Math.sin(A)*Math.sin(G)-Math.cos(A)*Math.sin(B)*Math.cos(G)), -Math.cos(B)*Math.cos(G)];
+  const raised=back[2]>-0.7; // tipped up more than about 45 degrees from flat
+  const v=raised?back:top;
+  C.v={heading:(Math.atan2(v[0],v[1])/RAD+360)%360, tilt:raised?Math.asin(Math.max(-1,Math.min(1,back[2])))/RAD:null};
+  C.at=Date.now();
+}
+const facing=()=>C.v && Date.now()-C.at<3000 ? {heading:(C.v.heading+compassFix()+360)%360, tilt:C.v.tilt} : null;
+async function startCompass(){
+  startClock();
+  try{
+    if(typeof DeviceOrientationEvent==="undefined") throw new Error("none");
+    if(DeviceOrientationEvent.requestPermission && await DeviceOrientationEvent.requestPermission()!=="granted") throw new Error("denied");
+    if(!C.on){
+      C.on=true;
+      addEventListener("deviceorientationabsolute",onTilt);
+      addEventListener("deviceorientation",onTilt);
+    }
+    $("compass").textContent="Compass on";
+    setTimeout(()=>{ if(!facing()) $("compass").textContent="No compass found"; },2500);
+  }catch{ $("compass").textContent="Compass not available"; }
+}
+// Where the sun is: compass bearing and height in degrees (good to about 1 degree).
+function sunAt(lat,lon,ms){
+  const d=ms/86400000-10957.5;
+  const g=(357.529+0.98560028*d)*RAD, q=280.459+0.98564736*d;
+  const L=(q+1.915*Math.sin(g)+0.020*Math.sin(2*g))*RAD, e=(23.439-0.00000036*d)*RAD;
+  const ra=Math.atan2(Math.cos(e)*Math.sin(L),Math.cos(L)), dec=Math.asin(Math.sin(e)*Math.sin(L));
+  const H=(280.46061837+360.98564736629*d+lon)*RAD-ra, f=lat*RAD;
+  const el=Math.asin(Math.sin(f)*Math.sin(dec)+Math.cos(f)*Math.cos(dec)*Math.cos(H));
+  const az=Math.atan2(-Math.sin(H), Math.tan(dec)*Math.cos(f)-Math.sin(f)*Math.cos(H));
+  return {az:(az/RAD+360)%360, el:el/RAD};
+}
+const sunNow=()=>S.pos && !S.pos.fake ? sunAt(S.pos.lat,S.pos.lon,Date.now()) : null;
+// Angle in the sky between two points given as bearing and height.
+function apart(az1,el1,az2,el2){
+  const c=Math.sin(el1*RAD)*Math.sin(el2*RAD)+Math.cos(el1*RAD)*Math.cos(el2*RAD)*Math.cos((az1-az2)*RAD);
+  return Math.acos(Math.max(-1,Math.min(1,c)))/RAD;
+}
+function fists(el){
+  if(el===null) return "Height unknown, scan from the horizon up";
+  if(el>75) return "Look almost straight up";
+  if(el<5) return "Look right at the horizon";
+  const n=Math.max(1,Math.round(el/10));
+  return `Look up ${Math.round(el)}°, about ${n} fist${n>1?"s":""} above the horizon`;
+}
+const side=d=>d>0?"right":"left";
+// The clicked plane, otherwise the one being warned about, otherwise the closest you might see.
+const target=all=>all.find(a=>a.p.id===S.sel) || S.hot || all.find(a=>a.see.level>0) || null;
+
+function drawAim(all){
+  const [g,w,h]=sizeCanvas($("aim"));
+  const a=target(all), f=facing(), sun=sunNow(), up=sun && sun.el>0;
+  const cx=w/2, cy=h/2, R=Math.min(w,h)/2-18, head=f?f.heading:0;
+  const at=(bearing,r)=>[cx+Math.sin((bearing-head)*RAD)*r, cy-Math.cos((bearing-head)*RAD)*r];
+  g.beginPath(); g.arc(cx,cy,R,0,7); g.fillStyle="#06131a"; g.fill(); g.strokeStyle="#1c3f45"; g.lineWidth=2; g.stroke();
+  g.textAlign="center"; g.textBaseline="middle"; g.font="700 14px system-ui,sans-serif";
+  for(const [t,b] of [["N",0],["E",90],["S",180],["W",270]]){ g.fillStyle=t==="N"?"#ff4d5e":"#7e9ea6"; g.fillText(t,...at(b,R-14)); }
+  if(f){ g.fillStyle="#fff"; g.beginPath(); g.moveTo(cx,cy-R-2); g.lineTo(cx-8,cy-R-16); g.lineTo(cx+8,cy-R-16); g.fill(); }
+  if(up){
+    const [x,y]=at(sun.az,R*0.74);
+    g.fillStyle="#ffe45c"; g.beginPath(); g.arc(x,y,11,0,7); g.fill();
+    g.font="11px system-ui,sans-serif"; g.fillText("SUN",x,y+21);
+  }
+  const put=(id,t)=>{ const e=$(id); if(e.textContent!==t) e.textContent=t; };
+  const warn=$("fSun");
+  if(!a){ put("fTurn","No plane to find yet"); put("fUp",""); put("fWho",""); warn.hidden=true; return; }
+  const col=SEE[a.see.level].colour, turn=wrap(a.bearing-head);
+  const lined=f && (Math.abs(turn)<10 || (a.elev!==null && a.elev>75));
+  g.save(); g.translate(cx,cy); g.rotate(turn*RAD); g.fillStyle=col;
+  g.beginPath(); g.moveTo(0,-R*0.62); g.lineTo(R*0.24,-R*0.22); g.lineTo(R*0.08,-R*0.22); g.lineTo(R*0.08,R*0.4); g.lineTo(-R*0.08,R*0.4); g.lineTo(-R*0.08,-R*0.22); g.lineTo(-R*0.24,-R*0.22); g.closePath(); g.fill(); g.restore();
+  if(lined){ g.strokeStyle=col; g.lineWidth=7; g.beginPath(); g.arc(cx,cy,R,0,7); g.stroke(); }
+
+  const tiltBy=f && f.tilt!==null && a.elev!==null ? a.elev-f.tilt : null;
+  if(f){
+    if(!lined) put("fTurn",`Turn ${side(turn)} ${Math.round(Math.abs(turn))}°`);
+    else if(tiltBy!==null && Math.abs(tiltBy)>8) put("fTurn",`Tilt ${tiltBy>0?"up":"down"} ${Math.round(Math.abs(tiltBy))}°`);
+    else put("fTurn",tiltBy===null?"Straight ahead":"It's right there");
+  } else put("fTurn","Look "+dir(a.bearing));
+  let how=fists(a.elev);
+  // Without a compass, your own shadow is a safe way to find the direction.
+  if(!f && up && S.wx?.day!==false){
+    const t=wrap(a.bearing-(sun.az+180));
+    how+=`. Face your shadow, then ${Math.abs(t)<10?"look straight ahead":`turn ${side(t)} ${Math.round(Math.abs(t))}°`}`;
+  }
+  put("fUp",how);
+  put("fWho",`${a.p.name} · ${dir(a.bearing)} · ${a.dist.toFixed(1)} km · ${SEE[a.see.level].label.toLowerCase()}`);
+  const near=up && a.elev!==null && apart(a.bearing,a.elev,sun.az,sun.el)<20;
+  warn.hidden=!up;
+  if(up) put("fSun", near?"This plane is close to the sun. Don't look for it until it moves away."
+    : `Never look at the sun. It is to the ${dir(sun.az)}${f?`, ${Math.round(Math.abs(wrap(sun.az-head)))}° to your ${side(wrap(sun.az-head))}`:""}.`);
+  if(near){ put("fTurn","Too close to the sun"); put("fUp","Wait before looking"); }
+}
+function showFix(){ const v=compassFix(); $("fixText").textContent=`Compass correction ${v>0?"+":""}${v}°`; }
+function nudge(by){ C.fix=compassFix()+by; try{ localStorage.setItem("planeRadar.compassFix",C.fix); }catch{} showFix(); }
+$("fixDown").onclick=()=>nudge(-2);
+$("fixUp").onclick=()=>nudge(2);
+$("compass").onclick=startCompass;
 
 /* ---------- location ---------- */
 function setPos(lat, lon, source){
@@ -308,7 +446,10 @@ function raise(a, urgent){
   const body=`${a.p.name}, ${dir(a.bearing)}. ${urgent?"":"Closest in "+clock(a.t)+". "}${height(a.p.alt)}, ${a.see.why}.`;
   const verdict=["You probably won't see it.","You might see it.","You should be able to see it."][v];
   siren(urgent, v);
-  say((urgent?`Plane to the ${dir(a.bearing)}, now.`:`Plane coming from the ${dir(a.bearing)}, in about ${clock(a.t)}.`)+" "+verdict);
+  const f=facing(), turn=f?wrap(a.bearing-f.heading):null;
+  const where=turn===null?"":Math.abs(turn)<25?" It is ahead of you.":Math.abs(turn)>155?" It is behind you.":` It is on your ${side(turn)}.`;
+  const sun=sunNow(), glare=sun && sun.el>0 && a.elev!==null && apart(a.bearing,a.elev,sun.az,sun.el)<20;
+  say((urgent?`Plane to the ${dir(a.bearing)}, now.`:`Plane coming from the ${dir(a.bearing)}, in about ${clock(a.t)}.`)+where+" "+(glare?"It is near the sun, so don't look yet.":verdict));
   if(window.Notification && Notification.permission==="granted"){
     try{ new Notification(label,{body, tag:a.p.id, renotify:true, requireInteraction:urgent && v>0}); }catch{}
   }
@@ -423,6 +564,8 @@ function drawRadar(g, cx, cy, R, all, now, dots){
     g.fillStyle=col; g.beginPath(); g.moveTo(0,-s); g.lineTo(s*0.65,s*0.8); g.lineTo(0,s*0.35); g.lineTo(-s*0.65,s*0.8); g.closePath(); g.fill(); g.restore();
     g.fillStyle=col; g.fillText(a.p.name,px,py+fs*1.4);
   }
+  const f=facing();
+  if(f){ const m=(f.heading-90)*RAD; g.fillStyle="#ffffff22"; g.beginPath(); g.moveTo(cx,cy); g.arc(cx,cy,R*0.4,m-0.35,m+0.35); g.closePath(); g.fill(); }
   g.fillStyle="#fff"; g.beginPath(); g.arc(cx,cy,4,0,7); g.fill();
   g.restore();
 }
@@ -470,6 +613,7 @@ function row(a){
 function render(all){
   const now=Date.now();
   S.all=all;
+  drawAim(all); showFix();
   const [g,w,h]=sizeCanvas($("radar"));
   if(S.pos) drawRadar(g,w/2,h/2,Math.min(w,h)/2-2,all,now,S.dots);
   if(S.pipWin && S.pipCanvas){ const [pg,pw,ph]=sizeCanvas(S.pipCanvas); drawMini(pg,pw,ph,all,now); }
@@ -514,6 +658,7 @@ async function askNotifications(){
 }
 $("start").onclick=async()=>{
   unlockAudio();
+  if(!C.on && matchMedia("(pointer:coarse)").matches) startCompass();
   if(S.watching) return;
   S.watching=true; $("start").textContent="Watching";
   if(!S.manual) watchLocation();
