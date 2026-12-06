@@ -51,6 +51,19 @@ input[type=checkbox]{width:19px;height:19px;accent-color:var(--green)}
 input[type=text]{width:100%;min-width:0;flex:1}
 .note{font-size:13px;color:var(--dim)}
 a{color:var(--green)}
+#radar{cursor:pointer;touch-action:manipulation}
+.plane{cursor:pointer}
+.plane:hover{background:#ffffff0a}
+.plane.sel{background:#ffffff17}
+#banner{cursor:pointer}
+#card{position:fixed;right:16px;bottom:16px;width:min(360px,calc(100vw - 32px));max-height:75vh;overflow:auto;background:#10202b;border:2px solid var(--edge,var(--line));border-radius:14px;padding:16px;box-shadow:0 12px 40px #000c;z-index:5}
+#card[hidden]{display:none}
+#card h3{margin:0;font-size:24px}
+#card dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:12px 0}
+#card dt{color:var(--dim)}
+#card dd{margin:0;text-align:right;overflow-wrap:anywhere}
+#card .top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+#card button{padding:4px 11px}
 </style>
 </head>
 <body>
@@ -79,7 +92,7 @@ a{color:var(--green)}
         <p class="note">Ringed planes are heading your way. Visibility is an estimate from distance, height, size, daylight and cloud. It can't see buildings or trees around you.</p></div>
     </div>
     <div>
-      <div class="panel"><h2>Nearby aircraft</h2><div id="list" class="note">Nothing yet.</div></div>
+      <div class="panel"><h2>Nearby aircraft · click one for details</h2><div id="list" class="note">Nothing yet.</div></div>
       <div class="panel">
         <h2>Alert me when</h2>
         <label>A plane will pass within
@@ -96,18 +109,33 @@ a{color:var(--green)}
         <h2>Location not working?</h2>
         <div class="row"><input type="text" id="manual" placeholder="latitude, longitude" aria-label="latitude, longitude"><button id="setLoc">Use this</button></div>
         <p class="note">Your approximate position is sent to the flight data service (to about 1 km) and the weather service (to about 10 km).</p>
-        <p class="note">Data: <a href="https://avioadsb.org/" target="_blank" rel="noopener">AvioADSB</a>, or adsb.fi / adsb.lol through the helper. Free community feeds; not every aircraft appears. Weather: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</p>
+        <p class="note">Data: <a href="https://avioadsb.org/" target="_blank" rel="noopener">AvioADSB</a>, or adsb.fi / adsb.lol through the helper. Free community feeds; not every aircraft appears. Aircraft details: <a href="https://www.adsbdb.com/" target="_blank" rel="noopener">adsbdb</a>. Weather: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</p>
       </div>
     </div>
   </div>
 </main>
+<aside id="card" aria-label="Plane details" hidden>
+  <div class="top"><div><h3 id="dName"></h3><div id="dAirline" class="note"></div></div><button id="dClose" aria-label="Close plane details">✕</button></div>
+  <dl>
+    <dt>Aircraft</dt><dd id="dType"></dd>
+    <dt>Registration</dt><dd id="dReg"></dd>
+    <dt>Listed route</dt><dd id="dRoute"></dd>
+    <dt>Height</dt><dd id="dAlt"></dd>
+    <dt>Speed</dt><dd id="dSpeed"></dd>
+    <dt>Flying</dt><dd id="dTrack"></dd>
+    <dt>From you</dt><dd id="dDist"></dd>
+    <dt>Can you see it?</dt><dd id="dSee"></dd>
+  </dl>
+  <div class="note" id="dNote"></div>
+  <a id="dLink" target="_blank" rel="noopener">More about this aircraft on Flightradar24</a>
+</aside>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const KM_NM = 1.852, RAD = Math.PI / 180;
 const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const S = {pos:null, planes:[], fetchedAt:0, watching:false, muted:false, helper:false, next:0, busy:false,
-  alerted:new Map(), test:null, testCount:0, wx:null, wxNext:0, wxBusy:false, hidden:0, audio:null, pipWin:null, pipCanvas:null, video:null, vCanvas:null, hot:null, lastList:0};
+  alerted:new Map(), test:null, testCount:0, wx:null, wxNext:0, wxBusy:false, hidden:0, sel:null, selData:null, selAt:0, info:new Map(), dots:[], miniDots:[], listHeld:false, all:[], audio:null, pipWin:null, pipCanvas:null, video:null, vCanvas:null, hot:null, lastList:0};
 
 function chip(id, text, state){ const e=$(id); e.textContent=text; e.className="chip "+(state||""); }
 const settings = () => ({radius:+$("sRadius").value, ahead:+$("sAhead").value*60, alt:+$("sAlt").value});
@@ -185,7 +213,7 @@ async function fetchPlanes(){
       if(!r.ok) throw new Error(r.status);
       const j=await r.json(), now=Date.now();
       S.planes=(j.ac||j.aircraft||[]).filter(a=>a.alt_baro!=="ground" && [a.lat,a.lon,a.gs,a.track].every(Number.isFinite))
-        .map(a=>({id:String(a.hex), name:String(a.flight||a.r||a.hex).trim(), type:String(a.desc||a.t||"aircraft"), code:String(a.t||""), cat:String(a.category||""),
+        .map(a=>({id:String(a.hex), name:String(a.flight||a.r||a.hex).trim(), type:String(a.desc||a.t||"aircraft"), code:String(a.t||""), reg:String(a.r||""), flight:String(a.flight||"").trim(), cat:String(a.category||""),
           alt:Number.isFinite(a.alt_baro)?a.alt_baro:(Number.isFinite(a.alt_geom)?a.alt_geom:null),
           lat:a.lat, lon:a.lon, gs:a.gs, track:a.track, at:now-(Number(a.seen_pos)||0)*1000}));
       S.fetchedAt=now;
@@ -306,8 +334,72 @@ function evaluate(){
   return all;
 }
 
+/* ---------- plane details ---------- */
+async function lookup(p){
+  const key=p.id+"|"+p.flight;
+  if(p.test || !/^[0-9a-f]{6}$/i.test(p.id)) return;
+  const had=S.info.get(key);
+  if(had && had.state!=="failed") return;
+  S.info.set(key,{state:"loading"});
+  try{
+    const q=/^[A-Z0-9]{3,8}$/i.test(p.flight)?"?callsign="+p.flight:"";
+    const r=await fetch(`https://api.adsbdb.com/v0/aircraft/${p.id}${q}`,{signal:AbortSignal.timeout(9000)});
+    if(r.status===404) S.info.set(key,{state:"unknown"});
+    else { if(!r.ok) throw new Error(r.status); const d=(await r.json()).response; S.info.set(key,{state:"done", aircraft:d.aircraft, route:d.flightroute}); }
+  }catch{ S.info.set(key,{state:"failed"}); }
+  showCard();
+}
+function select(id){
+  const a=S.all.find(a=>a.p.id===id);
+  if(!a) return;
+  S.sel=id; S.selData=a; S.selAt=Date.now(); S.lastList=0;
+  lookup(a.p); showCard();
+}
+function closeCard(){ S.sel=S.selData=null; S.lastList=0; $("card").hidden=true; }
+const place=a=>a?`${a.municipality||a.name}${a.iata_code?" ("+a.iata_code+")":""}`:"";
+function showCard(){
+  if(!S.sel) return;
+  const live=S.all.find(a=>a.p.id===S.sel);
+  if(live) S.selData=live;
+  const a=S.selData, p=a.p, i=S.info.get(p.id+"|"+p.flight)||{}, ac=i.aircraft, rt=i.route;
+  const put=(id,t)=>{ const e=$(id); if(e.textContent!==t) e.textContent=t; };
+  const waiting=i.state==="loading"?"Looking up…":"Not listed";
+  $("card").hidden=false; $("card").className="v"+a.see.level;
+  put("dName",p.name);
+  put("dAirline", p.test?"A pretend plane for testing":rt?.airline?.name || (i.state==="loading"?"Looking up…":"No airline listed"));
+  const model=ac?[ac.manufacturer,ac.type].filter(Boolean).join(" "):"";
+  put("dType", model || (p.type!=="aircraft"?p.type:waiting));
+  const reg=ac?.registration || p.reg || "";
+  put("dReg", reg || waiting);
+  put("dRoute", rt?.origin && rt?.destination ? [rt.origin,rt.midpoint,rt.destination].filter(Boolean).map(place).join(" → ") : waiting);
+  put("dAlt", p.alt===null?"Unknown":`${Math.round(p.alt)} ft (${Math.round(p.alt*0.3048)} m)`);
+  put("dSpeed", Math.round(p.gs*KM_NM)+" km/h");
+  put("dTrack", dir(p.track));
+  put("dDist", `${a.dist.toFixed(1)} km to the ${dir(a.bearing)}`);
+  put("dSee", `${SEE[a.see.level].label}: ${a.see.why}`);
+  put("dNote", !live?"This plane has left the radar. Showing its last details.":i.state==="failed"?"Couldn't load extra details. Click the plane again to retry.":rt?"The route comes from a callsign database and can be wrong.":"");
+  const link=$("dLink"), ok=!p.test && /^[A-Z0-9-]{2,10}$/i.test(reg);
+  link.hidden=!ok; if(ok){ const u="https://www.flightradar24.com/data/aircraft/"+reg.toLowerCase(); if(link.href!==u) link.href=u; }
+}
+function nearest(dots,e){
+  const r=e.currentTarget.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top;
+  let best=null, d=30;
+  for(const q of dots){ const n=Math.hypot(q.x-x,q.y-y); if(n<d){ d=n; best=q.id; } }
+  return best;
+}
+$("radar").addEventListener("click",e=>{ const id=nearest(S.dots,e); if(id) select(id); else closeCard(); });
+$("banner").addEventListener("click",()=>{ if(S.hot) select(S.hot.p.id); });
+$("dClose").onclick=closeCard;
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeCard(); });
+const list=$("list");
+list.addEventListener("pointerdown",()=>{ S.listHeld=true; });
+for(const type of ["pointerup","pointercancel"]) window.addEventListener(type,()=>{ S.listHeld=false; });
+list.addEventListener("click",e=>{ const r=e.target.closest(".plane"); if(r) select(r.dataset.id); });
+list.addEventListener("keydown",e=>{ const r=e.target.closest(".plane"); if(r && (e.key==="Enter"||e.key===" ")){ e.preventDefault(); select(r.dataset.id); } });
+
 /* ---------- drawing ---------- */
-function drawRadar(g, cx, cy, R, all, now){
+function drawRadar(g, cx, cy, R, all, now, dots){
+  if(dots) dots.length=0;
   const range=Math.max(settings().radius*3,20), k=R/range;
   g.save(); g.beginPath(); g.arc(cx,cy,R,0,7); g.fillStyle="#06131a"; g.fill(); g.clip();
   const sweep=(now/4000%1)*Math.PI*2;
@@ -323,6 +415,8 @@ function drawRadar(g, cx, cy, R, all, now){
   for(const a of all){
     if(a.dist>range) continue;
     const px=cx+a.x*k, py=cy-a.y*k, col=SEE[a.see.level].colour;
+    if(dots) dots.push({id:a.p.id,x:px,y:py});
+    if(a.p.id===S.sel){ g.strokeStyle="#fff"; g.lineWidth=2; g.beginPath(); g.arc(px,py,Math.max(16,R/13),0,7); g.stroke(); g.lineWidth=1; }
     if(a.incoming && a.t>0){ g.strokeStyle=col; g.setLineDash([3,4]); g.beginPath(); g.moveTo(px,py); g.lineTo(px+a.vx*a.t*k,py-a.vy*a.t*k); g.stroke(); g.setLineDash([]); }
     if(a.incoming){ g.strokeStyle=col; g.lineWidth=2; g.beginPath(); g.arc(px,py,Math.max(11,R/18),0,7); g.stroke(); g.lineWidth=1; }
     g.save(); g.translate(px,py); g.rotate(a.p.track*RAD); const s=Math.max(7,R/28);
@@ -341,7 +435,18 @@ function drawMini(g,w,h,all,now){
   const a=S.hot, flash=a && Math.floor(now/400)%2;
   g.fillStyle=a?(flash?SEE[a.see.level].b:SEE[a.see.level].a):"#050b10"; g.fillRect(0,0,w,h);
   const text=Math.max(64,h*0.24), R=Math.max(20,Math.min(w/2-8,(h-text)/2-6));
-  if(S.pos) drawRadar(g,w/2,R+8,R,all,now);
+  if(S.pos) drawRadar(g,w/2,R+8,R,all,now,S.miniDots);
+  // A plane clicked in the mini window is described there for a few seconds.
+  const picked=now-S.selAt<10000 && all.find(q=>q.p.id===S.sel);
+  if(picked){
+    const i=S.info.get(picked.p.id+"|"+picked.p.flight)||{}, size=Math.max(12,Math.min(w/22,18));
+    g.textAlign="center"; g.textBaseline="middle"; g.fillStyle=SEE[picked.see.level].colour; g.font=`700 ${size*1.2}px system-ui,sans-serif`;
+    g.fillText([picked.p.name,i.route?.airline?.name].filter(Boolean).join(" · "),w/2,h-text*0.76,w-12);
+    g.fillStyle="#fff"; g.font=`${size}px system-ui,sans-serif`;
+    g.fillText(i.aircraft?`${i.aircraft.manufacturer} ${i.aircraft.type}`:picked.p.type,w/2,h-text*0.46,w-12);
+    g.fillText(i.route?.origin && i.route?.destination?[i.route.origin,i.route.midpoint,i.route.destination].filter(Boolean).map(place).join(" → "):`${height(picked.p.alt)} · ${picked.dist.toFixed(1)} km`,w/2,h-text*0.18,w-12);
+    return;
+  }
   g.fillStyle="#fff"; g.textAlign="center"; g.textBaseline="middle";
   const big=Math.max(13,Math.min(w/15,26));
   g.font=`700 ${big}px system-ui,sans-serif`;
@@ -352,7 +457,8 @@ function drawMini(g,w,h,all,now){
   g.fillText(a?`${a.p.name} · ${a.close?"here now":clock(a.t)} · ${a.see.why}`:"Watching for planes",w/2,h-text*0.28,w-12);
 }
 function row(a){
-  const d=document.createElement("div"); d.className="plane v"+a.see.level+(a.incoming?" in":"");
+  const d=document.createElement("div"); d.className="plane v"+a.see.level+(a.incoming?" in":"")+(a.p.id===S.sel?" sel":"");
+  d.dataset.id=a.p.id; d.tabIndex=0; d.setAttribute("role","button");
   const l=document.createElement("div"), r=document.createElement("div"); r.className="r";
   const add=(p,tag,t)=>{const e=document.createElement(tag); e.textContent=t; p.appendChild(e)};
   add(l,"b",a.p.name); add(l,"small",a.p.type);
@@ -363,12 +469,14 @@ function row(a){
 }
 function render(all){
   const now=Date.now();
+  S.all=all;
   const [g,w,h]=sizeCanvas($("radar"));
-  if(S.pos) drawRadar(g,w/2,h/2,Math.min(w,h)/2-2,all,now);
+  if(S.pos) drawRadar(g,w/2,h/2,Math.min(w,h)/2-2,all,now,S.dots);
   if(S.pipWin && S.pipCanvas){ const [pg,pw,ph]=sizeCanvas(S.pipCanvas); drawMini(pg,pw,ph,all,now); }
   if(S.vCanvas) drawMini(S.vCanvas.getContext("2d"),S.vCanvas.width,S.vCanvas.height,all,now);
   if(now-S.lastList<900) return;
   S.lastList=now;
+  showCard();
   const b=$("banner"), a=S.hot;
   const set=(cls,title,sub)=>{ b.className=cls; if(b.firstElementChild.textContent!==title) b.firstElementChild.textContent=title; b.lastElementChild.textContent=sub; };
   if(a) set("v"+a.see.level+((a.close||a.t<=25)?" hot":""), (a.p.test?"TEST: ":"")+SEE[a.see.level].label+": "+(a.close?"plane here now, ":"plane coming from the ")+dir(a.bearing),
@@ -377,8 +485,10 @@ function render(all){
   else if(S.watching) set("", S.fetchedAt?"Sky clear":"Searching…", S.fetchedAt?"No aircraft on a course to pass you.":"Waiting for your location and plane data.");
   else set("","Standing by","Press Start watching and allow location.");
   document.title=a?(Math.floor(now/1000)%2?"✈ INCOMING ✈":"Look "+dir(a.bearing)):"Plane Radar";
-  const list=$("list");
+  if(S.listHeld) return;
+  const focused=list.contains(document.activeElement)?document.activeElement.dataset.id:null;
   if(all.length) list.replaceChildren(...all.slice(0,15).map(row)); else list.textContent=S.fetchedAt?"No aircraft in range right now.":"Nothing yet.";
+  if(focused) [...list.children].find(e=>e.dataset.id===focused)?.focus({preventScroll:true});
 }
 function tick(){
   if(S.watching && Date.now()>=S.next) fetchPlanes();
@@ -432,6 +542,7 @@ $("pip").onclick=async()=>{
       w.document.body.style.cssText="margin:0;background:#050b10;overflow:hidden";
       const c=w.document.createElement("canvas"); c.style.cssText="display:block;width:100vw;height:100vh";
       w.document.body.appendChild(c); S.pipWin=w; S.pipCanvas=c;
+      c.addEventListener("click",e=>{ const id=nearest(S.miniDots,e); if(id) select(id); else S.selAt=0; render(evaluate()); });
       w.addEventListener("pagehide",()=>{ S.pipWin=S.pipCanvas=null; chip("cPip","Mini radar: closed"); });
     } else {
       if(!S.video){
