@@ -24,11 +24,16 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #banner{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:18px 20px;margin-bottom:16px;min-height:92px}
 #banner strong{display:block;font-size:clamp(20px,4vw,30px)}
 #banner span{color:var(--dim)}
-#banner.warn{border-color:var(--amber);background:#2a2008}
-#banner.hot{border-color:var(--red);animation:flash .5s steps(2) infinite}
-#banner.warn span,#banner.hot span{color:var(--text)}
-@keyframes flash{0%{background:#4a0d16}100%{background:#a3182b}}
-@media (prefers-reduced-motion:reduce){#banner.hot{animation:none;background:#7a1221}}
+.v2{--edge:#48f5a4;--a:#0a2b1c;--b:#126b43}
+.v1{--edge:#ffc247;--a:#2a2008;--b:#76570b}
+.v0{--edge:#9aa4d6;--a:#171a2b;--b:#353c66}
+#banner.v0,#banner.v1,#banner.v2{border:2px solid var(--edge);background:var(--a)}
+#banner.hot{animation:flash .5s steps(2) infinite}
+#banner.v0 span,#banner.v1 span,#banner.v2 span{color:var(--text)}
+@keyframes flash{0%{background:var(--a)}100%{background:var(--b)}}
+@media (prefers-reduced-motion:reduce){#banner.hot{animation:none;background:var(--b)}}
+.legend{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;margin-top:10px;font-size:13px}
+.legend span{color:var(--edge)}
 .grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px}
 @media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
@@ -37,7 +42,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .plane:first-child{border-top:0}
 .plane small{display:block;color:var(--dim)}
 .plane .r{text-align:right;white-space:nowrap}
-.plane.in b{color:var(--amber)}
+.plane b,.plane .see{color:var(--edge)}
+.plane.in{box-shadow:inset 3px 0 var(--edge);padding-left:10px}
 #list{max-height:360px;overflow:auto}
 label{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0}
 select,input[type=text]{background:#071017;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit}
@@ -60,6 +66,7 @@ a{color:var(--green)}
   <div class="row chips">
     <span class="chip" id="cLoc">Location: off</span>
     <span class="chip" id="cData">Plane data: off</span>
+    <span class="chip" id="cWx">Sky: not checked</span>
     <span class="chip" id="cSound">Sound: off</span>
     <span class="chip" id="cNote">Notifications: off</span>
     <span class="chip" id="cPip">Mini radar: closed</span>
@@ -67,7 +74,9 @@ a{color:var(--green)}
   <div id="banner" role="alert"><strong>Standing by</strong><span>Press Start watching and allow location.</span></div>
   <div class="grid">
     <div>
-      <div class="panel"><canvas id="radar" aria-label="Radar of nearby aircraft"></canvas></div>
+      <div class="panel"><canvas id="radar" aria-label="Radar of nearby aircraft"></canvas>
+        <div class="legend"><span class="v2">▲ Visible</span><span class="v1">▲ Might be visible</span><span class="v0">▲ Not visible</span></div>
+        <p class="note">Ringed planes are heading your way. Visibility is an estimate from distance, height, size, daylight and cloud. It can't see buildings or trees around you.</p></div>
     </div>
     <div>
       <div class="panel"><h2>Nearby aircraft</h2><div id="list" class="note">Nothing yet.</div></div>
@@ -79,14 +88,15 @@ a{color:var(--green)}
           <select id="sAhead"><option value="1">1 min</option><option value="3" selected>3 min</option><option value="5">5 min</option></select></label>
         <label>Only planes below
           <select id="sAlt"><option value="999999" selected>Any height</option><option value="20000">20,000 ft</option><option value="10000">10,000 ft</option><option value="4000">4,000 ft</option></select></label>
+        <label>Only alert for planes I might see <input type="checkbox" id="sVisOnly"></label>
         <label>Siren <input type="checkbox" id="sSiren" checked></label>
         <label>Spoken warning <input type="checkbox" id="sVoice" checked></label>
       </div>
       <div class="panel">
         <h2>Location not working?</h2>
         <div class="row"><input type="text" id="manual" placeholder="latitude, longitude" aria-label="latitude, longitude"><button id="setLoc">Use this</button></div>
-        <p class="note">Your approximate position (about 1 km) is sent to the flight data service to find planes near you.</p>
-        <p class="note">Data: <a href="https://avioadsb.org/" target="_blank" rel="noopener">AvioADSB</a>, or adsb.fi / adsb.lol through the helper. Free community feeds; not every aircraft appears.</p>
+        <p class="note">Your approximate position is sent to the flight data service (to about 1 km) and the weather service (to about 10 km).</p>
+        <p class="note">Data: <a href="https://avioadsb.org/" target="_blank" rel="noopener">AvioADSB</a>, or adsb.fi / adsb.lol through the helper. Free community feeds; not every aircraft appears. Weather: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</p>
       </div>
     </div>
   </div>
@@ -97,11 +107,11 @@ const $ = id => document.getElementById(id);
 const KM_NM = 1.852, RAD = Math.PI / 180;
 const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const S = {pos:null, planes:[], fetchedAt:0, watching:false, muted:false, helper:false, next:0, busy:false,
-  alerted:new Map(), test:null, audio:null, pipWin:null, pipCanvas:null, video:null, vCanvas:null, hot:null, lastList:0};
+  alerted:new Map(), test:null, testCount:0, wx:null, wxNext:0, wxBusy:false, hidden:0, audio:null, pipWin:null, pipCanvas:null, video:null, vCanvas:null, hot:null, lastList:0};
 
 function chip(id, text, state){ const e=$(id); e.textContent=text; e.className="chip "+(state||""); }
 const settings = () => ({radius:+$("sRadius").value, ahead:+$("sAhead").value*60, alt:+$("sAlt").value});
-for (const id of ["sRadius","sAhead","sAlt","sSiren","sVoice"]) {
+for (const id of ["sRadius","sAhead","sAlt","sSiren","sVoice","sVisOnly"]) {
   const e=$(id), k="planeRadar."+id, box=e.type==="checkbox";
   try{ const v=localStorage.getItem(k); if(v!==null) box ? e.checked=v==="true" : e.value=v; }catch{}
   e.addEventListener("change",()=>{ try{localStorage.setItem(k, box?e.checked:e.value)}catch{} });
@@ -121,10 +131,10 @@ function unlockAudio(){
     chip("cSound", S.muted?"Sound: muted":"Sound: on", S.muted?"bad":"ok");
   }catch{ chip("cSound","Sound: unavailable","bad"); }
 }
-function siren(urgent){
+function siren(urgent, level){
   if(S.muted || !$("sSiren").checked || !S.audio) return;
   S.audio.resume();
-  const n = urgent?6:3, t0=S.audio.currentTime+0.02;
+  const n = level===0?1:urgent?6:3, t0=S.audio.currentTime+0.02;
   for(let i=0;i<n;i++){
     const o=S.audio.createOscillator(), g=S.audio.createGain(), t=t0+i*0.28;
     o.type="square";
@@ -143,7 +153,7 @@ function say(text){
 function setPos(lat, lon, source){
   const moved = !S.pos || S.pos.fake || Math.hypot(lat-S.pos.lat, lon-S.pos.lon) > 0.05;
   S.pos={lat,lon}; chip("cLoc","Location: "+source,"ok");
-  if(moved){ S.planes=[]; S.fetchedAt=0; S.next=Math.min(S.next, Date.now()+500); }
+  if(moved){ S.wx=null; S.wxNext=0; S.planes=[]; S.fetchedAt=0; S.next=Math.min(S.next, Date.now()+500); }
 }
 function watchLocation(){
   if(!navigator.geolocation){ chip("cLoc","Location: unsupported, type it below","bad"); return; }
@@ -175,7 +185,7 @@ async function fetchPlanes(){
       if(!r.ok) throw new Error(r.status);
       const j=await r.json(), now=Date.now();
       S.planes=(j.ac||j.aircraft||[]).filter(a=>a.alt_baro!=="ground" && [a.lat,a.lon,a.gs,a.track].every(Number.isFinite))
-        .map(a=>({id:String(a.hex), name:String(a.flight||a.r||a.hex).trim(), type:String(a.desc||a.t||"aircraft"),
+        .map(a=>({id:String(a.hex), name:String(a.flight||a.r||a.hex).trim(), type:String(a.desc||a.t||"aircraft"), code:String(a.t||""), cat:String(a.category||""),
           alt:Number.isFinite(a.alt_baro)?a.alt_baro:(Number.isFinite(a.alt_geom)?a.alt_geom:null),
           lat:a.lat, lon:a.lon, gs:a.gs, track:a.track, at:now-(Number(a.seen_pos)||0)*1000}));
       S.fetchedAt=now;
@@ -186,6 +196,58 @@ async function fetchPlanes(){
     }
   }catch{ chip("cData","Plane data: can't reach the feed, retrying","bad"); }
   S.next=Date.now()+wait; S.busy=false;
+}
+
+/* ---------- weather and visibility ---------- */
+async function fetchWeather(){
+  if(S.wxBusy || !S.pos || S.pos.fake) return;
+  S.wxBusy=true; let wait=120000;
+  try{
+    const url=`https://api.open-meteo.com/v1/forecast?latitude=${S.pos.lat.toFixed(1)}&longitude=${S.pos.lon.toFixed(1)}&current=is_day,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility`;
+    const r=await fetch(url,{signal:AbortSignal.timeout(9000)});
+    if(!r.ok) throw new Error(r.status);
+    const c=(await r.json()).current;
+    const w={day:c.is_day===1, low:c.cloud_cover_low, mid:c.cloud_cover_mid, high:c.cloud_cover_high, vis:c.visibility, at:Date.now()};
+    if(![w.low,w.mid,w.high].every(Number.isFinite)) throw new Error("no cloud data");
+    S.wx=w; wait=600000;
+    chip("cWx",`Sky: ${w.day?"day":"night"}, cloud low ${w.low}% / mid ${w.mid}% / high ${w.high}%`,"ok");
+  }catch{ chip("cWx","Sky: weather unavailable, retrying","bad"); }
+  S.wxNext=Date.now()+wait; S.wxBusy=false;
+}
+const SEE=[{colour:"#9aa4d6",label:"Not visible",a:"#171a2b",b:"#353c66"},
+  {colour:"#ffc247",label:"Might be visible",a:"#2a2008",b:"#76570b"},
+  {colour:"#48f5a4",label:"Visible",a:"#0a2b1c",b:"#126b43"}];
+const SMALL=/^(C1[2-8]\d|C20[67]|P28|PA\d\d|SR2|DA[24]\d|R22|R44|R66|B06|B407|EC[23]0|AS50|BE[23]\d|RV\d)/;
+// Estimate whether a plane at this ground distance (km) and height (ft) can be seen by eye.
+function visibility(p, km, now){
+  if(p.force!==undefined) return {level:p.force, why:["pretend cloud is hiding it","pretend patchy cloud","pretend clear sky"][p.force]};
+  const wx=S.wx && now-S.wx.at<2700000 ? S.wx : null;
+  let level=2, why="";
+  const limit=(l,reason)=>{ if(l<level){ level=l; why=reason; } };
+  const night=wx && !wx.day;
+  const small=p.cat==="A1" || p.cat==="A7" || SMALL.test(p.code||"");
+  const boost=night?1.6:1;
+  const h=p.alt===null?null:Math.max(p.alt,0)*0.3048;
+  const slant=Math.hypot(km,(h||0)/1000);
+  if(slant>(small?10:40)*boost) limit(0,"too far away");
+  else if(slant>(small?5:18)*boost) limit(1,small?"small plane, a fair way off":"a long way off");
+  if(h===null) limit(1,"height unknown");
+  else {
+    const d=Math.max(km*1000,1), elev=Math.atan2(h-d*d/12742000,d)/RAD;
+    if(elev<3) limit(0,"too low on the horizon");
+    else if(elev<10) limit(1,"low, buildings or trees may block it");
+  }
+  if(!wx) limit(1,"cloud not checked");
+  else {
+    if(Number.isFinite(wx.vis) && wx.vis<slant*1000) limit(0,"haze or fog");
+    if(h!==null){
+      const part=(from,to)=>Math.min(1,Math.max(0,(h-from)/(to-from)));
+      const clear=(1-wx.low/100*part(800,2500))*(1-wx.mid/100*part(3000,7000))*(1-wx.high/200*part(8000,9500));
+      if(clear<0.25) limit(0,"hidden by cloud");
+      else if(clear<0.7) limit(1,"cloud may hide it");
+    }
+  }
+  return {level, why: why || (night?"look for its flashing lights":"clear view expected")};
 }
 
 /* ---------- prediction ---------- */
@@ -202,7 +264,9 @@ function assess(p, now){
   const close = low && dist<=Math.min(1.5,c.radius);
   const incoming = low && age<90 && p.gs>40 && (close || (t>0 && t<=c.ahead && miss<=c.radius));
   const elev=p.alt===null?null:Math.atan2(Math.max(p.alt,0)*0.0003048, dist)/RAD;
-  return {p,x,y,vx,vy,dist,t,miss,bearing,incoming,close,elev,age};
+  // For a plane on its way, judge how visible it will be when it is nearest.
+  const see=visibility(p, incoming && !close && t>0 ? miss : dist, now);
+  return {p,x,y,vx,vy,dist,t,miss,bearing,incoming,close,elev,age,see};
 }
 const COMPASS=["north","north east","east","south east","south","south west","west","north west"];
 const dir=b=>COMPASS[Math.round(b/45)%8];
@@ -211,12 +275,14 @@ const height=a=>a===null?"height unknown":Math.round(a/10)*10+" ft";
 const lookUp=e=>e===null?"":e>60?", almost straight up":e>25?", high in the sky":", low on the horizon";
 
 function raise(a, urgent){
-  const label=(a.p.test?"TEST: ":"")+(urgent?"Plane almost here":"Plane heading your way");
-  const body=`${a.p.name}, look ${dir(a.bearing)}. ${urgent?"":"Closest in "+clock(a.t)+". "}${height(a.p.alt)}.`;
-  siren(urgent);
-  say(urgent?`Look up now. Plane to the ${dir(a.bearing)}.`:`Plane coming from the ${dir(a.bearing)}, in about ${clock(a.t)}.`);
+  const v=a.see.level;
+  const label=(a.p.test?"TEST: ":"")+SEE[v].label+": "+(urgent?"plane almost here":"plane heading your way");
+  const body=`${a.p.name}, ${dir(a.bearing)}. ${urgent?"":"Closest in "+clock(a.t)+". "}${height(a.p.alt)}, ${a.see.why}.`;
+  const verdict=["You probably won't see it.","You might see it.","You should be able to see it."][v];
+  siren(urgent, v);
+  say((urgent?`Plane to the ${dir(a.bearing)}, now.`:`Plane coming from the ${dir(a.bearing)}, in about ${clock(a.t)}.`)+" "+verdict);
   if(window.Notification && Notification.permission==="granted"){
-    try{ new Notification(label,{body, tag:a.p.id, renotify:true, requireInteraction:urgent}); }catch{}
+    try{ new Notification(label,{body, tag:a.p.id, renotify:true, requireInteraction:urgent && v>0}); }catch{}
   }
   if(navigator.vibrate) try{navigator.vibrate(urgent?[300,100,300,100,600]:[250,120,250])}catch{}
 }
@@ -227,14 +293,16 @@ function evaluate(){
   if(!S.pos) return [];
   const all=S.planes.filter(p=>now-p.at<120000).concat(S.test?[S.test]:[]).map(p=>assess(p,now));
   all.sort((a,b)=>(b.incoming-a.incoming)||(a.incoming?a.t-b.t:a.dist-b.dist));
+  const wanted=a=>a.incoming && (!$("sVisOnly").checked || a.see.level>0);
+  S.hidden=all.filter(a=>a.incoming && !wanted(a)).length;
   for(const a of all){
-    if(!a.incoming) continue;
+    if(!wanted(a)) continue;
     const stage=(a.close || a.t<=25)?2:1, seen=S.alerted.get(a.p.id);
     if(!seen || stage>seen.stage){ raise(a, stage===2); S.alerted.set(a.p.id,{stage,at:now}); }
     else seen.at=now;
   }
   for(const [id,v] of S.alerted) if(now-v.at>180000) S.alerted.delete(id);
-  S.hot=all.find(a=>a.incoming)||null;
+  S.hot=all.find(wanted)||null;
   return all;
 }
 
@@ -254,8 +322,9 @@ function drawRadar(g, cx, cy, R, all, now){
   g.fillText(Math.round(range)+" km",cx+R*0.5,cy+R*0.75);
   for(const a of all){
     if(a.dist>range) continue;
-    const px=cx+a.x*k, py=cy-a.y*k, col=a.incoming?"#ff4d5e":"#48f5a4";
+    const px=cx+a.x*k, py=cy-a.y*k, col=SEE[a.see.level].colour;
     if(a.incoming && a.t>0){ g.strokeStyle=col; g.setLineDash([3,4]); g.beginPath(); g.moveTo(px,py); g.lineTo(px+a.vx*a.t*k,py-a.vy*a.t*k); g.stroke(); g.setLineDash([]); }
+    if(a.incoming){ g.strokeStyle=col; g.lineWidth=2; g.beginPath(); g.arc(px,py,Math.max(11,R/18),0,7); g.stroke(); g.lineWidth=1; }
     g.save(); g.translate(px,py); g.rotate(a.p.track*RAD); const s=Math.max(7,R/28);
     g.fillStyle=col; g.beginPath(); g.moveTo(0,-s); g.lineTo(s*0.65,s*0.8); g.lineTo(0,s*0.35); g.lineTo(-s*0.65,s*0.8); g.closePath(); g.fill(); g.restore();
     g.fillStyle=col; g.fillText(a.p.name,px,py+fs*1.4);
@@ -270,23 +339,26 @@ function sizeCanvas(c){
 }
 function drawMini(g,w,h,all,now){
   const a=S.hot, flash=a && Math.floor(now/400)%2;
-  g.fillStyle=a?(flash?"#b3172c":"#4a0d16"):"#050b10"; g.fillRect(0,0,w,h);
+  g.fillStyle=a?(flash?SEE[a.see.level].b:SEE[a.see.level].a):"#050b10"; g.fillRect(0,0,w,h);
   const text=Math.max(64,h*0.24), R=Math.max(20,Math.min(w/2-8,(h-text)/2-6));
   if(S.pos) drawRadar(g,w/2,R+8,R,all,now);
   g.fillStyle="#fff"; g.textAlign="center"; g.textBaseline="middle";
   const big=Math.max(13,Math.min(w/15,26));
   g.font=`700 ${big}px system-ui,sans-serif`;
-  g.fillText(a?(a.p.test?"TEST: ":"")+"LOOK "+dir(a.bearing).toUpperCase():(S.pos?"Sky clear":"Waiting for location"),w/2,h-text*0.65,w-12);
+  g.fillStyle=a?SEE[a.see.level].colour:"#fff";
+  g.fillText(a?(a.p.test?"TEST: ":"")+SEE[a.see.level].label.toUpperCase()+" · "+dir(a.bearing).toUpperCase():(S.pos?"No alerts":"Waiting for location"),w/2,h-text*0.65,w-12);
+  g.fillStyle="#fff";
   g.font=`${big*0.7}px system-ui,sans-serif`;
-  g.fillText(a?`${a.p.name} · ${a.close?"here now":clock(a.t)} · ${height(a.p.alt)}`:"Watching for planes",w/2,h-text*0.28,w-12);
+  g.fillText(a?`${a.p.name} · ${a.close?"here now":clock(a.t)} · ${a.see.why}`:"Watching for planes",w/2,h-text*0.28,w-12);
 }
 function row(a){
-  const d=document.createElement("div"); d.className="plane"+(a.incoming?" in":"");
+  const d=document.createElement("div"); d.className="plane v"+a.see.level+(a.incoming?" in":"");
   const l=document.createElement("div"), r=document.createElement("div"); r.className="r";
   const add=(p,tag,t)=>{const e=document.createElement(tag); e.textContent=t; p.appendChild(e)};
   add(l,"b",a.p.name); add(l,"small",a.p.type);
   add(r,"span",`${a.dist.toFixed(1)} km ${dir(a.bearing)}`);
   add(r,"small",a.incoming?(a.close?"here now":"closest in "+clock(a.t)):height(a.p.alt));
+  add(l,"small",SEE[a.see.level].label+" · "+a.see.why); l.lastElementChild.className="see";
   d.append(l,r); return d;
 }
 function render(all){
@@ -299,8 +371,9 @@ function render(all){
   S.lastList=now;
   const b=$("banner"), a=S.hot;
   const set=(cls,title,sub)=>{ b.className=cls; if(b.firstElementChild.textContent!==title) b.firstElementChild.textContent=title; b.lastElementChild.textContent=sub; };
-  if(a) set((a.close||a.t<=25)?"hot":"warn", (a.p.test?"TEST: ":"")+(a.close?"Plane here now, look ":"Plane coming from the ")+dir(a.bearing),
-      `${a.p.name} (${a.p.type}) · ${a.dist.toFixed(1)} km away${a.close?"":" · closest in "+clock(a.t)+", passing "+a.miss.toFixed(1)+" km from you"} · ${height(a.p.alt)}${lookUp(a.elev)}`);
+  if(a) set("v"+a.see.level+((a.close||a.t<=25)?" hot":""), (a.p.test?"TEST: ":"")+SEE[a.see.level].label+": "+(a.close?"plane here now, ":"plane coming from the ")+dir(a.bearing),
+      `${a.see.why[0].toUpperCase()+a.see.why.slice(1)}${a.close?"":" (when it passes)"}. ${a.p.name} (${a.p.type}) · ${a.dist.toFixed(1)} km away${a.close?"":" · closest in "+clock(a.t)+", passing "+a.miss.toFixed(1)+" km from you"} · ${height(a.p.alt)}${lookUp(a.elev)}`);
+  else if(S.hidden) set("v0","Nothing you can see on the way", S.hidden+" incoming, but probably not visible. Alerts for these are turned off.");
   else if(S.watching) set("", S.fetchedAt?"Sky clear":"Searching…", S.fetchedAt?"No aircraft on a course to pass you.":"Waiting for your location and plane data.");
   else set("","Standing by","Press Start watching and allow location.");
   document.title=a?(Math.floor(now/1000)%2?"✈ INCOMING ✈":"Look "+dir(a.bearing)):"Plane Radar";
@@ -309,6 +382,7 @@ function render(all){
 }
 function tick(){
   if(S.watching && Date.now()>=S.next) fetchPlanes();
+  if(S.watching && Date.now()>=S.wxNext) fetchWeather();
   render(evaluate());
 }
 let clockOn=false;
@@ -342,7 +416,9 @@ $("test").onclick=()=>{
   unlockAudio(); startClock();
   if(!S.pos){ S.pos={lat:0,lon:0,fake:true}; }
   const c=settings(), km=8;
-  S.test={id:"test"+Date.now(), name:"TEST123", type:"pretend aircraft", test:true, alt:3500,
+  // Each press shows the next colour: visible, might be visible, not visible.
+  const force=$("sVisOnly").checked ? 2-(S.testCount++%2) : 2-(S.testCount++%3);
+  S.test={id:"test"+Date.now(), name:"TEST123", type:"pretend aircraft", test:true, force, alt:3500,
     lat:S.pos.lat, lon:S.pos.lon-km/(111.32*Math.cos(S.pos.lat*RAD)), gs:300, track:90, at:Date.now()};
   if(c.alt<3500) S.test.alt=c.alt;
   S.next=Math.max(S.next,Date.now()); tick();
