@@ -72,6 +72,9 @@ a{color:var(--green)}
 #fSun[hidden]{display:none}
 .finder .row{justify-content:center;margin-top:10px}
 .finder button{padding:8px 13px}
+.finder label{padding:0}
+.finder .phone{display:none}
+@media(pointer:coarse){.finder .phone{display:flex}}
 </style>
 </head>
 <body>
@@ -101,9 +104,12 @@ a{color:var(--green)}
         <div aria-live="off"><strong id="fTurn">No plane yet</strong><div id="fUp"></div></div>
         <div id="fSun" hidden></div>
         <p class="note" id="fWho"></p>
-        <div class="row"><button class="go" id="compass">Turn on compass</button></div>
-        <div class="row note"><button id="fixDown" aria-label="Turn compass 2 degrees anticlockwise">−</button><span id="fixText"></span><button id="fixUp" aria-label="Turn compass 2 degrees clockwise">+</button></div>
-        <p class="note" id="fHelp">On a phone: turn on the compass, hold the phone flat and turn until the arrow points straight up. Then raise it like a camera to find the height.</p>
+        <div class="row"><label for="face">I'm facing</label><select id="face"><option value="">Not set</option><option value="0">North</option><option value="45">North east</option><option value="90">East</option><option value="135">South east</option><option value="180">South</option><option value="225">South west</option><option value="270">West</option><option value="315">North west</option></select>
+          <button id="faceL" aria-label="I turned left">↺ 15°</button><button id="faceR" aria-label="I turned right">↻ 15°</button></div>
+        <div class="row"><button class="go" id="shadow">I'm facing my shadow</button></div>
+        <div class="row phone"><button class="go" id="compass">Turn on compass</button></div>
+        <div class="row note phone"><button id="fixDown" aria-label="Turn compass 2 degrees anticlockwise">−</button><span id="fixText"></span><button id="fixUp" aria-label="Turn compass 2 degrees clockwise">+</button></div>
+        <p class="note" id="fHelp">No compass needed. On a sunny day, stand with your back to the sun, face your shadow and press the shadow button. Or pick the direction you know you're facing. If you turn, update it.</p>
       </div>
       <div class="panel"><canvas id="radar" aria-label="Radar of nearby aircraft"></canvas>
         <div class="legend"><span class="v2">▲ Visible</span><span class="v1">▲ Might be visible</span><span class="v0">▲ Not visible</span></div>
@@ -196,7 +202,7 @@ function say(text){
 }
 
 /* ---------- compass and sun ---------- */
-const C={on:false, v:null, at:0, offset:null, fix:null};
+const C={on:false, v:null, at:0, offset:null, fix:null, manual:null};
 try{ const v=localStorage.getItem("planeRadar.compassFix"); if(v!==null && Number.isFinite(+v)) C.fix=+v; }catch{}
 const wrap=d=>((d%360)+540)%360-180;
 // Phone compasses point to magnetic north. Around Victoria that is about 12 degrees off true north.
@@ -223,7 +229,21 @@ function onTilt(e){
   C.v={heading:(Math.atan2(v[0],v[1])/RAD+360)%360, tilt:raised?Math.asin(Math.max(-1,Math.min(1,back[2])))/RAD:null};
   C.at=Date.now();
 }
-const facing=()=>C.v && Date.now()-C.at<3000 ? {heading:(C.v.heading+compassFix()+360)%360, tilt:C.v.tilt} : null;
+// A working compass wins. Otherwise use the direction the person says they're facing.
+const facing=()=>C.v && Date.now()-C.at<3000 ? {heading:(C.v.heading+compassFix()+360)%360, tilt:C.v.tilt}
+  : C.manual!==null ? {heading:C.manual, tilt:null} : null;
+function setFacing(h){
+  C.manual=h===null?null:(h%360+360)%360;
+  const e=$("face"), known=[...e.options].find(o=>o.value!=="" && +o.value===Math.round(C.manual) && C.manual!==null);
+  e.querySelector("[data-other]")?.remove();
+  if(C.manual!==null && !known){ const o=new Option(Math.round(C.manual)+"°",C.manual); o.dataset.other="1"; e.add(o); }
+  e.value=C.manual===null?"":known?known.value:String(C.manual);
+  startClock(); render(evaluate());
+}
+$("face").onchange=e=>setFacing(e.target.value===""?null:+e.target.value);
+$("faceL").onclick=()=>setFacing((C.manual??0)-15);
+$("faceR").onclick=()=>setFacing((C.manual??0)+15);
+$("shadow").onclick=()=>{ const s=sunNow(); if(s && s.el>0) setFacing(s.az+180); };
 async function startCompass(){
   startClock();
   try{
@@ -282,6 +302,7 @@ function drawAim(all){
   }
   const put=(id,t)=>{ const e=$(id); if(e.textContent!==t) e.textContent=t; };
   const warn=$("fSun");
+  $("shadow").disabled=!up;
   if(!a){ put("fTurn","No plane to find yet"); put("fUp",""); put("fWho",""); warn.hidden=true; return; }
   const col=SEE[a.see.level].colour, turn=wrap(a.bearing-head);
   const lined=f && (Math.abs(turn)<10 || (a.elev!==null && a.elev>75));
